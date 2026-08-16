@@ -1,0 +1,74 @@
+{
+  "Comment": "Cinematic AI Studio generation pipeline",
+  "StartAt": "RouteStage",
+  "States": {
+    "RouteStage": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.stage",
+          "StringEquals": "storyboard",
+          "Next": "RunStoryboard"
+        },
+        {
+          "Variable": "$.stage",
+          "StringEquals": "video",
+          "Next": "RunVideo"
+        },
+        {
+          "Variable": "$.stage",
+          "StringEquals": "export",
+          "Next": "RunExport"
+        }
+      ],
+      "Default": "FailUnknown"
+    },
+    "RunStoryboard": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${WorkerLambdaArn}",
+        "Payload": {
+          "job_id.$": "$.job_id",
+          "stage": "storyboard",
+          "project_id.$": "$.project_id"
+        }
+      },
+      "OutputPath": "$.Payload",
+      "End": true
+    },
+    "RunVideo": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${WorkerLambdaArn}",
+        "Payload": {
+          "job_id.$": "$.job_id",
+          "stage": "video",
+          "project_id.$": "$.project_id"
+        }
+      },
+      "OutputPath": "$.Payload",
+      "End": true
+    },
+    "RunExport": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${WorkerLambdaArn}",
+        "Payload": {
+          "job_id.$": "$.job_id",
+          "stage": "export",
+          "project_id.$": "$.project_id"
+        }
+      },
+      "OutputPath": "$.Payload",
+      "End": true
+    },
+    "FailUnknown": {
+      "Type": "Fail",
+      "Error": "UnknownStage",
+      "Cause": "stage must be storyboard|video|export"
+    }
+  }
+}
