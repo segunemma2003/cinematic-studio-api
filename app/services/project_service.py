@@ -17,15 +17,19 @@ class ProjectService:
 
     async def create(self, owner: User, payload: ProjectCreate) -> Project:
         data = payload.model_dump()
+        from app.services.canon_service import default_style_profile, normalize_style_profile
+
+        fmt = data.get("format") or "SHORT_FILM"
+        style = normalize_style_profile(data.get("style_profile") or default_style_profile(fmt), fmt)
         project = Project(
             owner_id=owner.id,
             title=data["title"],
             genre=data.get("genre"),
             logline=data.get("logline"),
             platform_targets=data.get("platform_targets") or [],
-            style_profile=data.get("style_profile") or {},
+            style_profile=style,
             project_type=data.get("project_type") or "ONE_OFF",
-            format=data.get("format") or "SHORT_FILM",
+            format=fmt,
             premise=data.get("premise"),
             synopsis=data.get("synopsis"),
             theme=data.get("theme"),
@@ -87,7 +91,8 @@ class ProjectService:
             project_id=project.id,
             content=seed,
             asset_type="note",
-            metadata={"source": "project_create"},
+            memory_status="CANON",
+            metadata={"source": "project_create", "status": "CANON"},
         )
         from app.services.events import EventBus
 

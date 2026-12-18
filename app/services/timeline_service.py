@@ -70,12 +70,16 @@ class AssetService:
         self.db.add(asset)
         await self.db.commit()
         await self.db.refresh(asset)
+        # Browser-reachable URL (file:// cannot be displayed in the web app)
+        asset.url = f"{self.settings.api_public_base_url.rstrip('/')}/api/v1/assets/{asset.id}/file"
+        await self.db.commit()
+        await self.db.refresh(asset)
         self.db.add(
             AssetVersion(
                 asset_id=asset.id,
                 version=1,
                 storage_key=key,
-                url=url,
+                url=asset.url,
                 prompt=prompt,
                 metadata_json=metadata or {},
             )
@@ -84,13 +88,29 @@ class AssetService:
         await self.events.emit("ASSET_CREATED", project_id=project_id, payload={"asset_id": asset.id, "type": asset_type})
         return asset
 
+    async def get(self, owner: User, asset_id: str) -> Asset:
+        result = await self.db.execute(select(Asset).where(Asset.id == asset_id))
+        asset = result.scalar_one_or_none()
+        if not asset:
+            raise HTTPException(status_code=404, detail="Asset not found")
+        await self.projects.get_owned(owner, asset.project_id)
+        return asset
+
     async def list(self, owner: User, project_id: str, asset_type: Optional[str] = None) -> list[Asset]:
         await self.projects.get_owned(owner, project_id)
         q = select(Asset).where(Asset.project_id == project_id).order_by(Asset.created_at.desc())
         if asset_type:
             q = q.where(Asset.type == asset_type)
         result = await self.db.execute(q)
-        return list(result.scalars().all())
+        assets = list(result.scalars().all())
+        base = self.settings.api_public_base_url.rstrip("/")
+        for a in assets:
+            if not a.url or a.url.startswith("file:"):
+                a.url = f"{base}/api/v1/assets/{a.id}/file"
+        return assets
+
+    def absolute_path(self, asset: Asset) -> Path:
+        return Path(self.settings.local_storage_path) / asset.storage_key
 
     def _store(self, key: str, data: bytes, mime_type: str) -> str:
         root = Path(self.settings.local_storage_path)

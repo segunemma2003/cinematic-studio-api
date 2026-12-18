@@ -29,15 +29,35 @@ class ProviderRegistry:
     def __init__(self):
         settings = get_settings()
         prefer_live = bool(settings.aws_access_key_id and settings.aws_secret_access_key) or settings.prefer_live_providers
+        llm_choice = (settings.llm_provider or "mock").lower()
+        has_claude = bool((settings.anthropic_api_key or "").strip())
+        if llm_choice in ("auto",):
+            llm_choice = "anthropic" if has_claude else "mock"
 
-        if prefer_live and settings.llm_provider == "bedrock":
-            from app.providers.bedrock import BedrockImageProvider, BedrockLLMProvider, BedrockVideoProvider
+        # Chat/director: Claude when keyed; images/video stay mock unless Bedrock is live.
+        if llm_choice in ("anthropic", "claude") and has_claude:
+            from app.providers.anthropic import AnthropicLLMProvider
+
+            self.llm: LLMProvider = AnthropicLLMProvider()
+        elif prefer_live and llm_choice == "bedrock":
+            from app.providers.bedrock import BedrockLLMProvider
 
             self.llm: LLMProvider = BedrockLLMProvider()
-            self.image: ImageProvider = BedrockImageProvider()
-            self.video: VideoProvider = BedrockVideoProvider()
         else:
             self.llm = MockLLMProvider()
+
+        has_replicate = bool((settings.replicate_api_token or "").strip())
+        if has_replicate:
+            from app.providers.replicate import ReplicateImageProvider, ReplicateVideoProvider
+
+            self.image: ImageProvider = ReplicateImageProvider()
+            self.video: VideoProvider = ReplicateVideoProvider()
+        elif prefer_live and llm_choice == "bedrock":
+            from app.providers.bedrock import BedrockImageProvider, BedrockVideoProvider
+
+            self.image = BedrockImageProvider()
+            self.video = BedrockVideoProvider()
+        else:
             self.image = MockImageProvider()
             self.video = MockVideoProvider()
 

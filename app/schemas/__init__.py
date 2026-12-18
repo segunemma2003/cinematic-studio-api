@@ -260,6 +260,22 @@ class CharacterCreate(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class CharacterReferenceOut(BaseModel):
+    id: str
+    character_id: str
+    asset_id: Optional[str] = None
+    label: str = "candidate"
+    prompt: Optional[str] = None
+    url: Optional[str] = None
+    media_kind: str = "IMAGE"
+    source: str = "upload"
+    is_selected: bool = False
+    version: int = 1
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
 class CharacterOut(BaseModel):
     id: str
     project_id: str
@@ -276,10 +292,36 @@ class CharacterOut(BaseModel):
     appearance: Optional[str] = None
     clothing: Optional[str] = None
     voice: Optional[str] = None
+    references: list[CharacterReferenceOut] = Field(default_factory=list)
+    selected_reference_id: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class CharacterUpdate(BaseModel):
+    name: Optional[str] = None
+    age: Optional[str] = None
+    personality: Optional[str] = None
+    background: Optional[str] = None
+    motivation: Optional[str] = None
+    goal: Optional[str] = None
+    fear: Optional[str] = None
+    strengths: Optional[str] = None
+    weaknesses: Optional[str] = None
+    arc: Optional[str] = None
+    appearance: Optional[str] = None
+    clothing: Optional[str] = None
+    voice: Optional[str] = None
+    metadata: Optional[dict[str, Any]] = None
+
+
+class CharacterLooksGenerateRequest(BaseModel):
+    prompt: Optional[str] = None
+    count: int = Field(default=3, ge=1, le=6)
+    confirm: bool = False
+    media_kind: str = "IMAGE"  # IMAGE | VIDEO (video generate uses mock stills labeled as video concepts)
 
 
 class LocationOut(BaseModel):
@@ -369,13 +411,37 @@ class ShotCreate(BaseModel):
     sort_order: int = 0
 
 
+class ShotFrameOut(BaseModel):
+    id: str
+    shot_id: str
+    asset_id: Optional[str] = None
+    label: str = "option"
+    prompt: Optional[str] = None
+    url: Optional[str] = None
+    source: str = "generate"
+    is_selected: bool = False
+    version: int = 1
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
 class ShotOut(ShotCreate):
     id: str
     project_id: str
+    frames: list[ShotFrameOut] = Field(default_factory=list)
+    selected_frame_id: Optional[str] = None
+    selected_frame_url: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class ShotFramesGenerateRequest(BaseModel):
+    prompt: Optional[str] = None
+    count: int = Field(default=3, ge=1, le=6)
+    confirm: bool = False
 
 
 class EpisodeCreate(BaseModel):
@@ -479,6 +545,33 @@ class SuggestionOut(BaseModel):
 class SuggestionAction(BaseModel):
     action: str  # ACCEPT | REJECT | MODIFY | APPLY
     payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class CanonFactIn(BaseModel):
+    key: str
+    value: str
+    category: Optional[str] = None
+
+
+class CanonPatch(BaseModel):
+    story: Optional[StoryUpdate] = None
+    style_profile: Optional[dict[str, Any]] = None
+    locks: Optional[dict[str, bool]] = None
+    facts: Optional[list[CanonFactIn]] = None
+
+
+class DirectorCinematicRequest(BaseModel):
+    scene_id: Optional[str] = None
+    text: Optional[str] = None
+
+
+class ImportTextRequest(BaseModel):
+    text: str
+    filename: Optional[str] = None
+
+
+class TimelineTalkRequest(BaseModel):
+    instruction: str
 
 
 class PublicationCreate(BaseModel):

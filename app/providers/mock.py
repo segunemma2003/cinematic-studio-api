@@ -1,11 +1,13 @@
-"""Mock providers — full local functionality without external credentials."""
+"""Mock providers — visible local media without live credentials."""
 
 from __future__ import annotations
 
-import base64
 import hashlib
+import io
 import json
 from typing import Any
+
+from PIL import Image, ImageDraw, ImageFont
 
 from app.providers.base import (
     AudioResult,
@@ -14,20 +16,79 @@ from app.providers.base import (
     VideoJobResult,
 )
 
-# 1x1 PNG
-_PNG = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-)
-# Minimal silent-ish MPEG frame placeholder (tiny bytes)
 _AUDIO = b"ID3\x03\x00\x00\x00\x00\x00\x00MOCKAUDIO"
+
+PALETTES = [
+    ((18, 22, 40), (232, 185, 35), (245, 214, 170)),
+    ((28, 10, 36), (120, 210, 255), (255, 186, 150)),
+    ((8, 32, 24), (80, 230, 160), (255, 236, 190)),
+    ((36, 12, 12), (255, 96, 80), (255, 214, 170)),
+    ((12, 24, 48), (255, 170, 60), (230, 230, 245)),
+]
+
+
+def _font(size: int) -> ImageFont.ImageFont:
+    for name in ("DejaVuSans-Bold.ttf", "Arial.ttf", "Helvetica.ttc"):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def _draw_still(prompt: str, width: int, height: int, *, label: str, frame: int = 0) -> Image.Image:
+    seed = abs(hash(prompt))
+    bg, accent, skin = PALETTES[seed % len(PALETTES)]
+    img = Image.new("RGB", (width, height), bg)
+    draw = ImageDraw.Draw(img)
+    bar = max(28, height // 10)
+    draw.rectangle([0, 0, width, bar], fill=(8, 8, 10))
+    draw.rectangle([0, height - bar, width, height], fill=(8, 8, 10))
+    band_x = (frame * width // 8 + (seed % 40)) % max(width, 1)
+    draw.rectangle(
+        [band_x, bar, band_x + max(width // 6, 40), height - bar],
+        fill=tuple(min(255, c + 40) for c in bg),
+    )
+    cx, cy = width // 2, height // 2 + 10
+    head_r = max(28, height // 9)
+    draw.ellipse([cx - head_r, cy - head_r * 2, cx + head_r, cy], fill=skin, outline=accent, width=3)
+    draw.rounded_rectangle(
+        [cx - head_r, cy - 8, cx + head_r, height - bar - 16],
+        radius=18,
+        fill=accent,
+    )
+    title = (prompt or "cinematic still").strip().replace("\n", " ")[:42]
+    draw.text((16, 8), label, fill=accent, font=_font(max(14, bar // 2)))
+    draw.text((16, height - bar + 6), title, fill=(240, 240, 240), font=_font(max(12, bar // 2 - 4)))
+    return img
+
+
+def _png_bytes(image: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _gif_bytes(prompt: str, width: int = 640, height: int = 360) -> bytes:
+    frames = [_draw_still(prompt, width, height, label="VIDEO", frame=i) for i in range(8)]
+    buf = io.BytesIO()
+    frames[0].save(
+        buf,
+        format="GIF",
+        save_all=True,
+        append_images=frames[1:],
+        duration=140,
+        loop=0,
+    )
+    return buf.getvalue()
 
 
 class MockLLMProvider:
     name = "mock-llm"
 
     def generate_text(self, system: str, user: str, *, max_tokens: int = 2048) -> TextResult:
-        # Structured creative mock when JSON is requested
-        if "JSON" in system.upper() or "json" in user.lower():
+        wants_json = ("Return JSON" in user) or ("return json" in user.lower()) or ('{"' in user and "JSON" in system)
+        if wants_json and "TOOLS" not in system:
             text = json.dumps(
                 {
                     "title": "Mock Outline",
@@ -42,12 +103,9 @@ class MockLLMProvider:
             )
         else:
             text = (
-                f"[mock creative director]\n\n"
-                f"I understand your direction. Based on the project context:\n\n"
-                f"{user[:500]}\n\n"
-                f"Recommendation: deepen the emotional stakes, keep visual continuity with the story bible, "
-                f"and treat expensive video generation as a confirmed step.\n\n"
-                f"(Running in mock mode — set provider credentials to use live models.)"
+                "I understand. Let's develop this further.\n\n"
+                "I recommend clarifying the central conflict and locking one character as canon next.\n\n"
+                f"(Mock creative director — responding to: {user[:280]})"
             )
         return TextResult(text=text, model=self.name, tokens_in=len(user) // 4, tokens_out=len(text) // 4)
 
@@ -60,11 +118,14 @@ class MockImageProvider:
     name = "mock-image"
 
     def generate_image(self, prompt: str, *, width: int = 1280, height: int = 720) -> ImageResult:
+        w = min(max(width, 320), 960)
+        ht = min(max(height, 180), 540)
+        img = _draw_still(prompt, w, ht, label="STILL")
         return ImageResult(
-            data=_PNG,
+            data=_png_bytes(img),
             mime_type="image/png",
-            width=width,
-            height=height,
+            width=w,
+            height=ht,
             provider_id=f"mock-img-{abs(hash(prompt)) % 10**8}",
             model=self.name,
         )
@@ -72,6 +133,17 @@ class MockImageProvider:
 
 class MockVideoProvider:
     name = "mock-video"
+
+    def generate_preview(self, prompt: str, *, width: int = 640, height: int = 360) -> ImageResult:
+        data = _gif_bytes(prompt, width, height)
+        return ImageResult(
+            data=data,
+            mime_type="image/gif",
+            width=width,
+            height=height,
+            provider_id=f"mock-clip-{abs(hash(prompt)) % 10**8}",
+            model=self.name,
+        )
 
     def start_video_job(self, *, shots: list[dict[str, Any]], output_uri: str) -> VideoJobResult:
         job_id = f"mock-video-{abs(hash(str(shots))) % 10**8}"

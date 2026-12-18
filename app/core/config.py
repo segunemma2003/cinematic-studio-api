@@ -38,13 +38,20 @@ class Settings(BaseSettings):
     mediaconvert_queue_arn: str = ""
     step_functions_state_machine_arn: str = ""
 
-    cors_origins: str = "http://localhost:3000"
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     auth_disabled: bool = True
     dev_user_id: str = "00000000-0000-0000-0000-000000000001"
     dev_user_email: str = "dev@cinematic.studio"
 
+    api_public_base_url: str = "http://127.0.0.1:8000"
+
     # Providers
-    llm_provider: str = "mock"  # mock | bedrock
+    llm_provider: str = "mock"  # mock | bedrock | anthropic | claude
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-sonnet-4-5"
+    replicate_api_token: str = ""
+    replicate_image_model: str = "black-forest-labs/flux-schnell"
+    replicate_video_model: str = "minimax/video-01"
     prefer_live_providers: bool = False
     redis_url: str = "redis://localhost:6379/0"
     storage_backend: str = "local"  # local | s3 | minio

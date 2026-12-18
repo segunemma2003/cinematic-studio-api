@@ -266,9 +266,12 @@ class CharacterReference(Base):
     id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()))
     character_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("characters.id", ondelete="CASCADE"))
     asset_id: Mapped[Optional[str]] = mapped_column(UUID(as_uuid=False), ForeignKey("assets.id"), nullable=True)
-    label: Mapped[str] = mapped_column(String(120), default="primary")
+    label: Mapped[str] = mapped_column(String(120), default="candidate")
     prompt: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
+    media_kind: Mapped[str] = mapped_column(String(40), default="IMAGE")  # IMAGE | VIDEO
+    source: Mapped[str] = mapped_column(String(40), default="upload")  # upload | generate
+    is_selected: Mapped[bool] = mapped_column(Boolean, default=False)
     version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -475,6 +478,26 @@ class Shot(Base):
     )
 
     scene: Mapped[Optional["Scene"]] = relationship(back_populates="shots")
+    frames: Mapped[list["ShotFrame"]] = relationship(back_populates="shot", cascade="all, delete-orphan")
+
+
+class ShotFrame(Base):
+    """Candidate stills for a shot — generate 3, pick one as canon."""
+
+    __tablename__ = "shot_frames"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()))
+    shot_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("shots.id", ondelete="CASCADE"))
+    asset_id: Mapped[Optional[str]] = mapped_column(UUID(as_uuid=False), ForeignKey("assets.id"), nullable=True)
+    label: Mapped[str] = mapped_column(String(120), default="option")
+    prompt: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    url: Mapped[Optional[str]] = mapped_column(String(2048), nullable=True)
+    source: Mapped[str] = mapped_column(String(40), default="generate")
+    is_selected: Mapped[bool] = mapped_column(Boolean, default=False)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    shot: Mapped["Shot"] = relationship(back_populates="frames")
 
 
 class Asset(Base):

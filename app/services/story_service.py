@@ -7,10 +7,12 @@ from typing import Any, Optional
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models import (
     Act,
     Character,
+    CharacterReference,
     CharacterRelationship,
     Dialogue,
     Episode,
@@ -136,6 +138,38 @@ class StoryService:
         )
         return list(result.scalars().all())
 
+    async def restore_version(self, owner: User, project_id: str, version_id: str):
+        story = await self.get_or_create_main_story(owner, project_id)
+        result = await self.db.execute(
+            select(StoryVersion).where(StoryVersion.id == version_id, StoryVersion.story_id == story.id)
+        )
+        version = result.scalar_one_or_none()
+        if not version:
+            raise HTTPException(status_code=404, detail="Story version not found")
+        snap = version.snapshot or {}
+        for key in (
+            "title",
+            "idea",
+            "premise",
+            "logline",
+            "synopsis",
+            "genre",
+            "theme",
+            "tone",
+            "ending",
+            "plot",
+            "structure",
+            "bible",
+        ):
+            if key in snap:
+                setattr(story, key, snap[key])
+        others = await self.db.execute(select(StoryVersion).where(StoryVersion.story_id == story.id))
+        for row in others.scalars().all():
+            row.is_active = row.id == version.id
+        await self.db.commit()
+        await self.db.refresh(story)
+        return story
+
     async def add_fact(
         self, owner: User, project_id: str, key: str, value: str, status: str = "CANON", category: str | None = None
     ) -> StoryFact:
@@ -187,25 +221,35 @@ class CharacterService:
             project_id=project_id,
             content=_character_text(character),
             asset_type="character",
-            metadata={"character_id": character.id},
+            memory_status="CANON",
+            metadata={"character_id": character.id, "status": "CANON"},
         )
-        return character
+        return await self.get(owner, project_id, character.id)
 
     async def list(self, owner: User, project_id: str) -> list[Character]:
         await self.projects.get_owned(owner, project_id)
         result = await self.db.execute(
-            select(Character).where(Character.project_id == project_id).order_by(Character.created_at.asc())
+            select(Character)
+            .where(Character.project_id == project_id)
+            .options(selectinload(Character.references))
+            .execution_options(populate_existing=True)
+            .order_by(Character.created_at.asc())
         )
-        return list(result.scalars().all())
+        return list(result.scalars().unique().all())
 
     async def get(self, owner: User, project_id: str, character_id: str) -> Character:
         await self.projects.get_owned(owner, project_id)
         result = await self.db.execute(
-            select(Character).where(Character.id == character_id, Character.project_id == project_id)
+            select(Character)
+            .where(Character.id == character_id, Character.project_id == project_id)
+            .options(selectinload(Character.references))
+            .execution_options(populate_existing=True)
         )
         character = result.scalar_one_or_none()
         if not character:
             raise HTTPException(status_code=404, detail="Character not found")
+        # Ensure relationship isn't a stale empty collection from earlier in the request
+        await self.db.refresh(character, attribute_names=["references"])
         return character
 
     async def update(self, owner: User, project_id: str, character_id: str, data: dict[str, Any]) -> Character:
@@ -213,11 +257,86 @@ class CharacterService:
         for key, value in _pick(data, Character).items():
             setattr(character, key, value)
         await self.db.commit()
-        await self.db.refresh(character)
-        await self.events.emit(
-            "CHARACTER_UPDATED", project_id=project_id, payload={"character_id": character.id}
+        return await self.get(owner, project_id, character_id)
+
+    async def add_reference(
+        self,
+        owner: User,
+        project_id: str,
+        character_id: str,
+        *,
+        asset_id: Optional[str],
+        url: Optional[str],
+        prompt: Optional[str] = None,
+        label: str = "candidate",
+        media_kind: str = "IMAGE",
+        source: str = "upload",
+        select_as_primary: bool = False,
+    ) -> CharacterReference:
+        await self.get(owner, project_id, character_id)
+        existing = await self.db.execute(
+            select(CharacterReference).where(CharacterReference.character_id == character_id)
         )
-        return character
+        refs = list(existing.scalars().all())
+        ref = CharacterReference(
+            character_id=character_id,
+            asset_id=asset_id,
+            url=url,
+            prompt=prompt,
+            label=label,
+            media_kind=media_kind.upper(),
+            source=source,
+            is_selected=False,
+            version=len(refs) + 1,
+        )
+        self.db.add(ref)
+        await self.db.commit()
+        await self.db.refresh(ref)
+        should_select = select_as_primary or not any(getattr(r, "is_selected", False) for r in refs)
+        if should_select:
+            await self.select_reference(owner, project_id, character_id, ref.id)
+            await self.db.refresh(ref)
+        return ref
+
+    async def select_reference(
+        self, owner: User, project_id: str, character_id: str, reference_id: str
+    ) -> Character:
+        await self.get(owner, project_id, character_id)
+        result = await self.db.execute(
+            select(CharacterReference).where(
+                CharacterReference.id == reference_id,
+                CharacterReference.character_id == character_id,
+            )
+        )
+        chosen = result.scalar_one_or_none()
+        if not chosen:
+            raise HTTPException(status_code=404, detail="Reference not found")
+        others = await self.db.execute(
+            select(CharacterReference).where(CharacterReference.character_id == character_id)
+        )
+        for ref in others.scalars().all():
+            ref.is_selected = ref.id == reference_id
+            if ref.is_selected:
+                ref.label = "selected"
+            elif ref.label == "selected":
+                ref.label = "candidate"
+        await self.db.commit()
+        await self.events.emit(
+            "CHARACTER_LOOK_SELECTED",
+            project_id=project_id,
+            payload={"character_id": character_id, "reference_id": reference_id},
+        )
+        await RagService(self.db).ingest(
+            project_id=project_id,
+            content=(
+                f"Canon look locked for character {character_id}: "
+                f"{chosen.prompt or chosen.label or 'selected reference'}"
+            ),
+            asset_type="character",
+            memory_status="CANON",
+            metadata={"character_id": character_id, "reference_id": reference_id, "status": "CANON"},
+        )
+        return await self.get(owner, project_id, character_id)
 
     async def add_relationship(
         self,
@@ -258,7 +377,8 @@ class LocationService:
             project_id=project_id,
             content=f"Location {location.name}: {location.description or ''}",
             asset_type="location",
-            metadata={"location_id": location.id},
+            memory_status="CANON",
+            metadata={"location_id": location.id, "status": "CANON"},
         )
         return location
 
@@ -285,7 +405,8 @@ class WorldService:
             project_id=project_id,
             content=f"World {entity.kind} {entity.name}: {entity.description or ''}",
             asset_type="world",
-            metadata={"world_entity_id": entity.id},
+            memory_status="CANON",
+            metadata={"world_entity_id": entity.id, "status": "CANON"},
         )
         return entity
 
@@ -349,7 +470,8 @@ class ScreenplayService:
             project_id=project_id,
             content=f"Scene {scene.title}: {scene.description or ''}",
             asset_type="scene",
-            metadata={"scene_id": scene.id},
+            memory_status="CANON",
+            metadata={"scene_id": scene.id, "status": "CANON"},
         )
         return scene
 

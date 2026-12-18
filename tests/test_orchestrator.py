@@ -38,6 +38,9 @@ def test_intent_detection():
     assert orch._detect_intent("Create a character named Aria") == "character"
     assert orch._detect_intent("Improve my story premise") == "story"
     assert orch._detect_intent("Add a wide establishing shot") == "cinematography"
+    assert orch._detect_intent("Make this cinematic: John walks into the house") == "direct"
+    assert orch._detect_intent("Run Story Doctor on this project") == "doctor"
+    assert orch._detect_intent("Check continuity") == "continuity"
 
 
 def test_parse_tools_block():

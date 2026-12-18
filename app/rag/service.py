@@ -49,8 +49,10 @@ class RagService:
         asset_type: str = ChunkAssetType.NOTE.value,
         source_artifact_id: Optional[str] = None,
         metadata: Optional[dict[str, Any]] = None,
+        memory_status: Optional[str] = None,
     ) -> list[str]:
         metadata = metadata or {}
+        status = (memory_status or metadata.get("status") or "CANON").upper()
         pieces = _chunk_text(content)
         ids: list[str] = []
         for piece in pieces:
@@ -61,6 +63,7 @@ class RagService:
                 asset_type=asset_type,
                 source_artifact_id=source_artifact_id,
                 content=piece,
+                memory_status=status,
                 metadata_json=metadata,
                 embedding=embedding,
             )
@@ -76,11 +79,19 @@ class RagService:
         query: str,
         top_k: int = 6,
         asset_types: Optional[list[str]] = None,
+        memory_statuses: Optional[list[str]] = None,
+        include_suggestions: bool = False,
     ) -> list[dict[str, Any]]:
         # Token-overlap retrieval (works without pgvector). Vector path optional later.
         q = select(ProjectChunk).where(ProjectChunk.project_id == project_id)
         if asset_types:
             q = q.where(ProjectChunk.asset_type.in_(asset_types))
+        statuses = memory_statuses
+        if not statuses:
+            statuses = ["CANON", "PROPOSED"]
+            if include_suggestions:
+                statuses = [*statuses, "SUGGESTION"]
+        q = q.where(ProjectChunk.memory_status.in_(statuses))
         q = q.order_by(ProjectChunk.created_at.desc()).limit(max(top_k * 5, 30))
         result = await self.db.execute(q)
         chunks = result.scalars().all()
@@ -89,6 +100,8 @@ class RagService:
         for c in chunks:
             tokens = set(re.findall(r"[a-z0-9]+", c.content.lower()))
             score = len(query_tokens & tokens) / max(len(query_tokens), 1)
+            if (c.memory_status or "").upper() == "CANON":
+                score += 0.15
             scored.append((score, c))
         scored.sort(key=lambda x: x[0], reverse=True)
         return [
@@ -98,6 +111,7 @@ class RagService:
                 "content": c.content,
                 "metadata": c.metadata_json or {},
                 "source_artifact_id": c.source_artifact_id,
+                "memory_status": c.memory_status,
                 "score": score,
             }
             for score, c in scored[:top_k]

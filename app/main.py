@@ -24,6 +24,16 @@ async def lifespan(app: FastAPI):
             pass
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            # Additive columns for local DBs created before these fields existed
+            for stmt in (
+                "ALTER TABLE character_references ADD COLUMN IF NOT EXISTS media_kind VARCHAR(40) DEFAULT 'IMAGE'",
+                "ALTER TABLE character_references ADD COLUMN IF NOT EXISTS source VARCHAR(40) DEFAULT 'upload'",
+                "ALTER TABLE character_references ADD COLUMN IF NOT EXISTS is_selected BOOLEAN DEFAULT FALSE",
+            ):
+                try:
+                    await conn.execute(text(stmt))
+                except Exception:
+                    pass
     yield
     await engine.dispose()
 
